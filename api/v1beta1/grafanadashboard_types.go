@@ -116,7 +116,10 @@ func (in *GrafanaDashboard) GrafanaContentStatus() *GrafanaContentStatus {
 	return &in.Status.GrafanaContentStatus
 }
 
-var _ GrafanaContentResource = &GrafanaDashboard{}
+var (
+	_ GrafanaContentResource = &GrafanaDashboard{}
+	_ FolderReferencer       = (*GrafanaDashboard)(nil)
+)
 
 func (in *GrafanaDashboardList) Exists(namespace, name string) bool {
 	for _, item := range in.Items {

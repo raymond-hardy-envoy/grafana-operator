@@ -165,8 +165,11 @@ func GetScopedMatchingInstances(ctx context.Context, cl client.Client, cr v1beta
 	return selectedList, nil
 }
 
-// getFolderUID returns the folderUID from an existing GrafanaFolder CR within the same namespace
+// getFolderUID returns the folderUID from an existing GrafanaFolder CR within the same namespace.
+// When allowCrossNamespaceImport is true and the folder is not found locally, it searches all namespaces.
 func getFolderUID(ctx context.Context, cl client.Client, ref v1beta1.FolderReferencer) (string, error) {
+	log := logf.FromContext(ctx)
+
 	if ref.FolderUID() != "" {
 		return ref.FolderUID(), nil
 	}
@@ -182,6 +185,20 @@ func getFolderUID(ctx context.Context, cl client.Client, ref v1beta1.FolderRefer
 		Name:      ref.FolderRef(),
 	}, folder)
 	if err != nil {
+		if apierrors.IsNotFound(err) && ref.AllowCrossNamespace() {
+			folder, err = findFolderAcrossNamespaces(ctx, cl, ref.FolderRef())
+			if err != nil {
+				setNoMatchingFolder(ref.Conditions(), ref.GetGeneration(), "NotFound", fmt.Sprintf("Folder with name %s not found in namespace %s or any other namespace", ref.FolderRef(), ref.FolderNamespace()))
+
+				return "", err
+			}
+
+			log.Info("Resolved GrafanaFolder via cross-namespace lookup", "folder", ref.FolderRef(), "sourceNamespace", ref.FolderNamespace(), "resolvedNamespace", folder.Namespace)
+			removeNoMatchingFolder(ref.Conditions())
+
+			return folder.GetGrafanaUID(), nil
+		}
+
 		if apierrors.IsNotFound(err) {
 			setNoMatchingFolder(ref.Conditions(), ref.GetGeneration(), "NotFound", fmt.Sprintf("Folder with name %s not found in namespace %s", ref.FolderRef(), ref.FolderNamespace()))
 			return "", err
@@ -195,6 +212,22 @@ func getFolderUID(ctx context.Context, cl client.Client, ref v1beta1.FolderRefer
 	removeNoMatchingFolder(ref.Conditions())
 
 	return folder.GetGrafanaUID(), nil
+}
+
+// findFolderAcrossNamespaces searches all namespaces for a GrafanaFolder with the given name.
+func findFolderAcrossNamespaces(ctx context.Context, cl client.Client, name string) (*v1beta1.GrafanaFolder, error) {
+	var folders v1beta1.GrafanaFolderList
+	if err := cl.List(ctx, &folders); err != nil {
+		return nil, fmt.Errorf("failed to list GrafanaFolders across namespaces: %w", err)
+	}
+
+	for i := range folders.Items {
+		if folders.Items[i].Name == name {
+			return &folders.Items[i], nil
+		}
+	}
+
+	return nil, fmt.Errorf("GrafanaFolder %s not found in any namespace", name)
 }
 
 func labelsSatisfyMatchExpressions(labels map[string]string, matchExpressions []metav1.LabelSelectorRequirement) bool {

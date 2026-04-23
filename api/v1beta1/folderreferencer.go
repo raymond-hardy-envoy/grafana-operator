@@ -9,4 +9,5 @@ type FolderReferencer interface {
 	FolderRef() string
 	FolderUID() string
 	GetGeneration() int64
+	AllowCrossNamespace() bool
 }

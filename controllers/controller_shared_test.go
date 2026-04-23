@@ -654,3 +654,110 @@ func TestIsNotErrorType(t *testing.T) {
 		assert.Equal(t, want, got)
 	})
 }
+
+var _ = Describe("getFolderUID cross-namespace lookup", Ordered, func() {
+	t := GinkgoT()
+
+	localNs := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "folder-local-ns",
+	}}
+	remoteNs := corev1.Namespace{ObjectMeta: metav1.ObjectMeta{
+		Name: "folder-remote-ns",
+	}}
+
+	localFolder := v1beta1.GrafanaFolder{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: localNs.Name,
+			Name:      "local-folder",
+		},
+		Spec: v1beta1.GrafanaFolderSpec{
+			GrafanaCommonSpec: v1beta1.GrafanaCommonSpec{
+				InstanceSelector: &metav1.LabelSelector{},
+			},
+		},
+	}
+
+	remoteFolder := v1beta1.GrafanaFolder{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: remoteNs.Name,
+			Name:      "remote-only-folder",
+		},
+		Spec: v1beta1.GrafanaFolderSpec{
+			GrafanaCommonSpec: v1beta1.GrafanaCommonSpec{
+				InstanceSelector: &metav1.LabelSelector{},
+			},
+		},
+	}
+
+	BeforeAll(func() {
+		for _, obj := range []client.Object{&localNs, &remoteNs, &localFolder, &remoteFolder} {
+			err := cl.Create(testCtx, obj)
+			require.NoError(t, err)
+		}
+	})
+
+	Context("Folder in same namespace", func() {
+		It("resolves the folder UID from the local namespace", func() {
+			dashboard := &v1beta1.GrafanaDashboard{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: localNs.Name,
+					Name:      "dashboard-local-folder",
+				},
+				Spec: v1beta1.GrafanaDashboardSpec{
+					GrafanaCommonSpec: v1beta1.GrafanaCommonSpec{
+						InstanceSelector: &metav1.LabelSelector{},
+					},
+					FolderRef: "local-folder",
+				},
+			}
+
+			uid, err := getFolderUID(testCtx, cl, dashboard)
+			require.NoError(t, err)
+			assert.NotEmpty(t, uid)
+		})
+	})
+
+	Context("Folder NOT in same namespace, allowCrossNamespaceImport=false", func() {
+		It("returns an error when the folder is not found locally", func() {
+			dashboard := &v1beta1.GrafanaDashboard{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: localNs.Name,
+					Name:      "dashboard-no-cross-ns",
+				},
+				Spec: v1beta1.GrafanaDashboardSpec{
+					GrafanaCommonSpec: v1beta1.GrafanaCommonSpec{
+						InstanceSelector:          &metav1.LabelSelector{},
+						AllowCrossNamespaceImport: false,
+					},
+					FolderRef: "remote-only-folder",
+				},
+			}
+
+			uid, err := getFolderUID(testCtx, cl, dashboard)
+			require.Error(t, err)
+			assert.Empty(t, uid)
+		})
+	})
+
+	Context("Folder in different namespace, allowCrossNamespaceImport=true", func() {
+		It("resolves the folder UID from another namespace", func() {
+			dashboard := &v1beta1.GrafanaDashboard{
+				ObjectMeta: metav1.ObjectMeta{
+					Namespace: localNs.Name,
+					Name:      "dashboard-cross-ns",
+				},
+				Spec: v1beta1.GrafanaDashboardSpec{
+					GrafanaCommonSpec: v1beta1.GrafanaCommonSpec{
+						InstanceSelector:          &metav1.LabelSelector{},
+						AllowCrossNamespaceImport: true,
+					},
+					FolderRef: "remote-only-folder",
+				},
+			}
+
+			uid, err := getFolderUID(testCtx, cl, dashboard)
+			require.NoError(t, err)
+			assert.NotEmpty(t, uid)
+		})
+	})
+})

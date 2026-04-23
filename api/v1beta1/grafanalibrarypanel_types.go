@@ -94,6 +94,8 @@ func (in *GrafanaLibraryPanel) AllowCrossNamespace() bool {
 	return in.Spec.AllowCrossNamespaceImport
 }
 
+var _ FolderReferencer = (*GrafanaLibraryPanel)(nil)
+
 func (in *GrafanaLibraryPanel) CommonStatus() *GrafanaCommonStatus {
 	return &in.Status.GrafanaCommonStatus
 }
